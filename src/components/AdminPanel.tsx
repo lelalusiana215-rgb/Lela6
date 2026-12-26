@@ -7,7 +7,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import { 
   Plus, Search, Edit2, Trash2, X, Save, 
   Download, Upload, AlertCircle, CheckCircle2, FileUp, Loader2,
-  Building2, Users, LayoutDashboard, Copy, ExternalLink, Settings
+  Building2, Users, LayoutDashboard, Copy, ExternalLink, Settings,
+  RefreshCw
 } from 'lucide-react';
 import { 
   collection, onSnapshot, query, doc, getDoc,
@@ -39,6 +40,10 @@ export default function AdminPanel() {
   const [loading, setLoading] = useState(true);
   const [importing, setImporting] = useState(false);
   const [importMessage, setImportMessage] = useState<{ type: 'success' | 'error', text: string } | null>(null);
+  const [isResetYearModalOpen, setIsResetYearModalOpen] = useState(false);
+  const [newAcademicYear, setNewAcademicYear] = useState('2026/2027');
+  const [clearStudentsOnReset, setClearStudentsOnReset] = useState(true);
+  const [resettingYear, setResettingYear] = useState(false);
   
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -371,6 +376,55 @@ export default function AdminPanel() {
     }
   };
 
+  const handleResetAcademicYear = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedSchoolId) return alert("Pilih sekolah terlebih dahulu");
+    if (!newAcademicYear.trim()) return alert("Tahun ajaran baru wajib diisi");
+
+    if (!confirm(`Apakah Anda yakin ingin memperbarui tahun ajaran ke ${newAcademicYear}${clearStudentsOnReset ? ' dan menghapus seluruh data siswa tahun sebelumnya' : ''}?`)) {
+      return;
+    }
+
+    setResettingYear(true);
+    try {
+      await setDoc(doc(db, 'schools', selectedSchoolId), {
+        year: newAcademicYear.trim()
+      }, { merge: true });
+
+      if (clearStudentsOnReset) {
+        const studentsQuery = query(collection(db, 'schools', selectedSchoolId, 'students'));
+        const studentSnapshots = await getDocs(studentsQuery);
+        
+        const batches = [];
+        let currentBatch = writeBatch(db);
+        let count = 0;
+
+        for (const studentDoc of studentSnapshots.docs) {
+          currentBatch.delete(studentDoc.ref);
+          count++;
+          if (count >= 400) {
+            batches.push(currentBatch.commit());
+            currentBatch = writeBatch(db);
+            count = 0;
+          }
+        }
+        if (count > 0) {
+          batches.push(currentBatch.commit());
+        }
+        await Promise.all(batches);
+      }
+
+      setSchoolData((prev: any) => ({ ...prev, year: newAcademicYear.trim() }));
+      setIsResetYearModalOpen(false);
+      alert(`Berhasil memperbarui Tahun Ajaran ke ${newAcademicYear.trim()}!`);
+    } catch (error: any) {
+      console.error("Reset academic year error:", error);
+      alert(error.message || "Gagal melakukan reset tahun ajaran.");
+    } finally {
+      setResettingYear(false);
+    }
+  };
+
   const handleSaveAdmin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!adminFormData.email || !adminFormData.schoolIds || adminFormData.schoolIds.length === 0) {
@@ -540,6 +594,21 @@ export default function AdminPanel() {
               >
                 {importing ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileUp className="w-4 h-4" />}
                 Impor
+              </button>
+
+              <button 
+                onClick={() => {
+                  if (!selectedSchoolId) return alert("Pilih sekolah terlebih dahulu");
+                  setNewAcademicYear(schoolData?.year || '2026/2027');
+                  setClearStudentsOnReset(true);
+                  setIsResetYearModalOpen(true);
+                }}
+                disabled={!selectedSchoolId}
+                className="flex items-center gap-2 px-5 py-3 bg-purple-50 hover:bg-purple-100 text-purple-700 rounded-xl font-bold transition-all active:scale-95 text-sm disabled:opacity-50"
+                title="Setup Tahun Ajaran Baru & Reset Data"
+              >
+                <RefreshCw className="w-4 h-4" />
+                Tahun Ajaran Baru
               </button>
 
               <button 
@@ -1186,6 +1255,77 @@ export default function AdminPanel() {
                   className="flex-1 py-4 bg-blue-600 hover:bg-blue-700 text-white rounded-2xl font-bold transition-all shadow-lg shadow-blue-200"
                 >
                   Simpan Perubahan
+                </button>
+              </div>
+            </form>
+          </motion.div>
+        </div>
+      )}
+
+      {/* Reset Academic Year Modal */}
+      {isResetYearModalOpen && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <motion.div 
+            initial={{ opacity: 0, scale: 0.95 }}
+            animate={{ opacity: 1, scale: 1 }}
+            className="bg-white rounded-3xl shadow-2xl w-full max-w-md overflow-hidden"
+          >
+            <div className="bg-gradient-to-r from-purple-600 to-indigo-600 p-6 flex items-center justify-between text-white">
+              <h3 className="text-xl font-bold flex items-center gap-2">
+                <RefreshCw className="w-5 h-5" />
+                Setup Tahun Ajaran Baru
+              </h3>
+              <button 
+                onClick={() => setIsResetYearModalOpen(false)}
+                className="text-white/70 hover:text-white transition-colors"
+              >
+                <X className="w-6 h-6" />
+              </button>
+            </div>
+
+            <form onSubmit={handleResetAcademicYear} className="p-6 space-y-6">
+              <div>
+                <label className="block text-xs font-bold text-slate-400 uppercase tracking-widest mb-2">Tahun Ajaran Baru</label>
+                <input 
+                  type="text"
+                  required
+                  value={newAcademicYear}
+                  onChange={(e) => setNewAcademicYear(e.target.value)}
+                  className="w-full px-4 py-3 bg-slate-50 border-2 border-slate-100 rounded-xl focus:border-purple-500 focus:outline-none transition-all font-bold text-purple-900"
+                  placeholder="contoh: 2026/2027"
+                />
+                <p className="text-[11px] text-slate-500 mt-1">Tahun ajaran ini akan ditampilkan di portal pengumuman dan surat keterangan kelulusan.</p>
+              </div>
+
+              <div className="bg-purple-50 p-4 rounded-2xl border border-purple-100 flex items-start gap-3">
+                <input 
+                  type="checkbox"
+                  id="clearStudents"
+                  checked={clearStudentsOnReset}
+                  onChange={(e) => setClearStudentsOnReset(e.target.checked)}
+                  className="w-5 h-5 text-purple-600 rounded mt-0.5 accent-purple-600"
+                />
+                <label htmlFor="clearStudents" className="text-xs text-purple-900 font-medium leading-relaxed cursor-pointer">
+                  <b>Hapus seluruh data siswa tahun lalu</b> (Opsional). Centang jika Anda ingin membersihkan database siswa sebelumnya agar siap mengimpor data siswa baru untuk tahun ajaran ini.
+                </label>
+              </div>
+
+              <div className="pt-2 flex gap-3">
+                <button 
+                  type="button"
+                  onClick={() => setIsResetYearModalOpen(false)}
+                  disabled={resettingYear}
+                  className="flex-1 py-3 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl font-bold transition-all"
+                >
+                  Batal
+                </button>
+                <button 
+                  type="submit"
+                  disabled={resettingYear}
+                  className="flex-1 py-3 bg-purple-600 hover:bg-purple-700 text-white rounded-xl font-bold transition-all shadow-lg shadow-purple-200 flex items-center justify-center gap-2"
+                >
+                  {resettingYear ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
+                  {resettingYear ? 'Memproses...' : 'Terapkan & Reset'}
                 </button>
               </div>
             </form>
